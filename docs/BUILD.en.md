@@ -116,14 +116,20 @@ npm run icons
 
 ## Artifacts
 
+There is exactly one source of downloadable artifacts: **GitHub Actions**. `release.yml` builds the Windows NSIS installer and the Linux deb / AppImage when a `Beta*` / `v*` tag is pushed, and `nightly.yml` produces a pre-release every day. Whether a given machine can build locally has no bearing on shipping — this repo has spent whole rounds validating on CI alone.
+
+With a toolchain installed, a local build drops its intermediates into `CARGO_TARGET_DIR`:
+
 ```
-E:/irixen-build/release/irixen-code.exe
-E:/irixen-build/release/bundle/nsis/IRIXEN Code_0.4.0-beta.1_x64-setup.exe
+<repo drive root>/irixen-build/release/irixen-code.exe
+<repo drive root>/irixen-build/release/bundle/nsis/IRIXEN Code_<version>_x64-setup.exe
 ```
 
-`CARGO_TARGET_DIR` is pinned to the drive root at `E:/irixen-build` (the path must not contain spaces, or MinGW's `windres` preprocessing fails). Commands like `node scripts/build.mjs tauri dev/build` have to go through the Tauri CLI: a bare `cargo build` has no build context, so it loads the `devUrl` at `http://localhost:5173/` instead of the embedded `dist/`, and the window shows "localhost refused to connect".
+`scripts/build.mjs` points `CARGO_TARGET_DIR` at `irixen-build` under the **drive the repo lives on** (the path must not contain spaces, or MinGW's `windres` preprocessing fails; this repo is at `E:\IRIXEN Code`, hence `E:/irixen-build`). That directory only serves local builds: it is not in the repo and it is not a deliverable — deliverables are always the attachments on the Release page.
 
-**No debug builds.** `build.mjs` disables `dev` / `run`, a bare `build` gets `--release` appended, and `cargo check` only type-checks without leaving an executable. Releases always go through `npm run app:release` (exe only) or `npm run app:build` (adds the NSIS installer). The version shown in the UI is `Beta 0.1` throughout, while the package metadata stays a valid semver `0.1.0-beta.1`.
+Commands like `node scripts/build.mjs tauri dev/build` have to go through the Tauri CLI: a bare `cargo build` has no build context, so it loads the `devUrl` at `http://localhost:5173/` instead of the embedded `dist/`, and the window shows "localhost refused to connect".
+
+**No debug builds.** `build.mjs` disables `dev` / `run`, a bare `build` gets `--release` appended, and `cargo check` only type-checks without leaving an executable. The product label shown in the UI comes from `DISPLAY_VERSION` in `src-tauri/src/update.rs` (e.g. `Beta 0.6`); the package metadata stays a valid semver (e.g. `0.6.0-beta.1`), and the two do not have to match.
 
 The release profile is tuned for size:
 
@@ -156,7 +162,7 @@ So any automated or manual verification must point the config at a scratch direc
 ```bash
 IRIXEN_HOME="E:/irixen-build/_probe-home" \
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9555 \
-  ./irixen-build/release/irixen-code.exe
+  "E:/irixen-build/release/irixen-code.exe"
 ```
 
 `IRIXEN_HOME` also takes over the location of config.json, sessions, extensions and skills, so deleting the whole directory is equivalent to a clean install. Do not run probes against the default directory afterwards.
@@ -191,8 +197,8 @@ If either secret is missing the signing step is skipped and the workflow emits a
 **Signing locally** (certificate and password in environment variables):
 
 ```powershell
-$env:SIGN_PFX = Get-Content E:\irixen-build\signing\pfx.base64 -Raw
-$env:SIGN_PFX_PASSWORD = Get-Content E:\irixen-build\signing\password.txt -Raw
+$env:SIGN_PFX = Get-Content C:\path\to\signing\pfx.base64 -Raw
+$env:SIGN_PFX_PASSWORD = Get-Content C:\path\to\signing\password.txt -Raw
 .\scripts\sign-windows.ps1 src-tauri\target\release\irixen-code.exe
 ```
 

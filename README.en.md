@@ -18,6 +18,10 @@
   <strong>English</strong> &nbsp;|&nbsp; <a href="./README.md">中文</a>
 </p>
 
+<p align="center">
+  <img src="assets/ui.png" alt="IRIXEN Code" width="880" />
+</p>
+
 IRIXEN Code has two parts:
 
 | Component | Description |
@@ -82,7 +86,7 @@ This is not "simulating" VS Code extensions: declarative parts plug straight int
 | `contributes.snippets` | ✅ | Parses snippet JSON into CodeMirror 6 autocompletion (`${1:label}` / `${1\|a,b\|}` placeholders expand) |
 | `contributes.languages` | ✅ | Extension → language id, which decides highlighting and snippet scope |
 | `contributes.commands` + `extension.js` | ✅ | One Node child process per extension, injected with a `vscode` API shim; commands enter the command palette (`Ctrl+Shift+P`) and the extension card, and run |
-| Language feature providers (completion / hover / diagnostics) | ⏳ registered, not yet driven | The shim has `languages.register*Provider`, but the editor's requests are not wired through yet |
+| Language feature providers | ✅ completion / hover / diagnostics / formatting | The shim serves the editor's requests for `registerCompletionItemProvider`, `registerHoverProvider`, `createDiagnosticCollection` and the formatting providers; go-to-definition, references, code actions, symbols and CodeLens still register but are never called |
 
 The **Node extension host** runs real extensions: `vscode.commands` (register + execute + cross-extension forwarding), `window.showInformationMessage / showQuickPick / showInputBox` (real dialogs, Promise really awaits), `createStatusBarItem` (really appears in the bottom status bar, clickable), `createOutputChannel` (streams into the extension card's output panel), `workspace.fs` (read/write / list / create / delete / rename), `workspace.rootPath` and `workspaceFolders`, `window.activeTextEditor` (document content, selection, `edit()` add/remove/change hit the real editor), `context.globalState / workspaceState` (persisted to the extension's `.state/`), `env.openExternal`, and base types like `Uri / Position / Range / Selection / EventEmitter / Disposable`.
 
@@ -108,7 +112,7 @@ Where they live: in the **app folder** (next to the executable) by default, unde
 **Skills**
 
 - `SKILL.md` + frontmatter (`name` / `description` / `when`); when `when` matches the user input, the system prompt is injected automatically
-- 5 in-house built-in skills, all oriented toward "save tokens, fewer detours": `token-saver` `diff-surgeon` `repo-scout` `commit-craft` `code-reviewer`
+- 6 in-house built-in skills, all oriented toward "save tokens, fewer detours, conclusion first": `token-saver` `diff-surgeon` `repo-scout` `commit-craft` `code-reviewer` `security-auditor`
 - Interactive install: a local directory, an http(s) link to a `SKILL.md`, or a Git repo
 - Only matched skills are injected — the full skill set is never stuffed into context, which is itself a token-saving design
 

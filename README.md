@@ -18,6 +18,10 @@
   <a href="./README.en.md"><strong>English</strong></a> &nbsp;|&nbsp; 中文
 </p>
 
+<p align="center">
+  <img src="assets/ui.png" alt="IRIXEN Code" width="880" />
+</p>
+
 IRIXEN Code 由两部分组成：
 
 | 组件 | 说明 |
@@ -82,7 +86,7 @@ IRIXEN Code 由两部分组成：
 | `contributes.snippets` | ✅ | 解析代码片段 JSON，接进 CodeMirror 6 的自动补全（`${1:label}` / `${1\|a,b\|}` 占位符会展开） |
 | `contributes.languages` | ✅ | 扩展名 → 语言 id，决定高亮与片段作用域 |
 | `contributes.commands` + `extension.js` | ✅ | 每个扩展一个 Node 子进程，注入 `vscode` API 垫片；命令进命令面板（`Ctrl+Shift+P`）与扩展卡片，可执行 |
-| 语言特性 provider（补全 / 悬停 / 诊断） | ⏳ 已注册未驱动 | 垫片里有 `languages.register*Provider`，但还没有把编辑器的请求接过去 |
+| 语言特性 provider | ✅ 补全 / 悬停 / 诊断 / 格式化 | 垫片把 `registerCompletionItemProvider`、`registerHoverProvider`、`createDiagnosticCollection` 与格式化 provider 都接到了编辑器的请求上；定义跳转、引用、代码操作、符号、CodeLens 仍是注册得上但没人调用 |
 
 **Node 扩展宿主**跑的是真扩展：`vscode.commands`（注册 + 执行 + 跨扩展转发）、`window.showInformationMessage / showQuickPick / showInputBox`（真弹窗，Promise 真的 await）、`createStatusBarItem`（底部状态栏真出现，可点）、`createOutputChannel`（进扩展卡片的输出面板）、`workspace.fs`（读写 / 列目录 / 新建 / 删除 / 重命名）、`workspace.rootPath` 与 `workspaceFolders`、`window.activeTextEditor`（文档内容、选区、`edit()` 增删改会打到真的编辑器）、`context.globalState / workspaceState`（落盘到扩展目录的 `.state/`）、`env.openExternal`、`Uri / Position / Range / Selection / EventEmitter / Disposable` 等基础类型。
 
@@ -108,7 +112,7 @@ DSH 风格的仓库（带 `SKILL.md` 的技能包）会被识别为 `dsh` 类型
 **技能（Skills）**
 
 - `SKILL.md` + frontmatter（`name` / `description` / `when`），`when` 命中用户输入即自动注入系统提示词
-- 5 个自研内置技能，全部是"省 token、少绕路"取向：`token-saver` `diff-surgeon` `repo-scout` `commit-craft` `code-reviewer`
+- 6 个自研内置技能，取向都是"省 token、少绕路、先给结论"：`token-saver` `diff-surgeon` `repo-scout` `commit-craft` `code-reviewer` `security-auditor`
 - 交互式安装：本地目录、`SKILL.md` 的 http(s) 链接、Git 仓库
 - 只注入"匹配到的技能"，不把全部技能塞进上下文——这本身就是省 token 的设计
 

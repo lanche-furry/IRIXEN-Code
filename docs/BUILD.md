@@ -116,14 +116,20 @@ npm run icons
 
 ## 产物
 
+能被用户下载的产物只有一条来源：**GitHub Actions**。`release.yml` 在推 `Beta*` / `v*` 标签时出 Windows NSIS 安装包与 Linux 的 deb / AppImage，`nightly.yml` 每天出预发布包。本地能不能编译不影响发版——本仓库就有过整轮只靠 CI 校验的阶段。
+
+有工具链时本地构建的中间产物落在 `CARGO_TARGET_DIR`：
+
 ```
-E:/irixen-build/release/irixen-code.exe
-E:/irixen-build/release/bundle/nsis/IRIXEN Code_0.4.0-beta.1_x64-setup.exe
+<仓库盘根>/irixen-build/release/irixen-code.exe
+<仓库盘根>/irixen-build/release/bundle/nsis/IRIXEN Code_<版本>_x64-setup.exe
 ```
 
-`CARGO_TARGET_DIR` 固定在盘根 `E:/irixen-build`（路径不能含空格，否则 MinGW `windres` 预处理失败）。`node scripts/build.mjs tauri dev/build` 这类命令必须走 Tauri CLI：裸 `cargo build` 拿不到构建上下文，会去加载 `devUrl` 的 `http://localhost:5173/` 而不是内嵌的 `dist/`，窗口就会显示"localhost 拒绝连接"。
+`scripts/build.mjs` 把 `CARGO_TARGET_DIR` 指到**仓库所在盘根**下的 `irixen-build`（该路径不能含空格，否则 MinGW `windres` 预处理失败；本仓库在 `E:\IRIXEN Code`，所以是 `E:/irixen-build`）。这个目录只服务本地构建，不进仓库、也不是发布物：发布物永远是 Release 页面上的附件。
 
-**不产出 debug 版本。** `build.mjs` 的 `dev` / `run` 已禁用，裸 `build` 自动补 `--release`；`cargo check` 只做类型检查不留可执行文件。发行版一律用 `npm run app:release`（只出 exe）或 `npm run app:build`（额外出 NSIS 包）。界面显示的版本号统一为 `Beta 0.1`，包元数据保持合法 semver `0.1.0-beta.1`。
+`node scripts/build.mjs tauri dev/build` 这类命令必须走 Tauri CLI：裸 `cargo build` 拿不到构建上下文，会去加载 `devUrl` 的 `http://localhost:5173/` 而不是内嵌的 `dist/`，窗口就会显示"localhost 拒绝连接"。
+
+**不产出 debug 版本。** `build.mjs` 的 `dev` / `run` 已禁用，裸 `build` 自动补 `--release`；`cargo check` 只做类型检查不留可执行文件。界面显示的产品标签以 `src-tauri/src/update.rs` 的 `DISPLAY_VERSION` 为准（如 `Beta 0.6`），包元数据保持合法 semver（如 `0.6.0-beta.1`），两者不必相同。
 
 release profile 已针对体积调优：
 
@@ -156,7 +162,7 @@ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 npm run app:d
 ```bash
 IRIXEN_HOME="E:/irixen-build/_probe-home" \
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9555 \
-  ./irixen-build/release/irixen-code.exe
+  "E:/irixen-build/release/irixen-code.exe"
 ```
 
 `IRIXEN_HOME` 会同时接管 config.json、sessions、extensions、skills 的位置，删掉整个目录就等于全新安装。验证完不要再用默认目录跑探针。
@@ -191,8 +197,8 @@ Windows 安装包是 **NSIS**（`bundle.targets = ["nsis"]`）：per-user 安装
 **本地签名**（需要证书和密码在环境变量里）：
 
 ```powershell
-$env:SIGN_PFX = Get-Content E:\irixen-build\signing\pfx.base64 -Raw
-$env:SIGN_PFX_PASSWORD = Get-Content E:\irixen-build\signing\password.txt -Raw
+$env:SIGN_PFX = Get-Content C:\path\to\signing\pfx.base64 -Raw
+$env:SIGN_PFX_PASSWORD = Get-Content C:\path\to\signing\password.txt -Raw
 .\scripts\sign-windows.ps1 src-tauri\target\release\irixen-code.exe
 ```
 
