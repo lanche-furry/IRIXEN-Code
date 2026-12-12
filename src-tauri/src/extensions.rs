@@ -1999,7 +1999,7 @@ const API_PROBES: &[(&str, &str, bool)] = &[
     ("registerRenameProvider", "Rename", false),
     ("registerSemanticTokensProvider", "Semantic tokens", false),
     ("registerFileSystemProvider", "File system provider", false),
-    ("createDiagnosticCollection", "Diagnostics", false),
+    ("createDiagnosticCollection", "Diagnostics", true),
 ];
 
 /// Entry files are usually a bundle; 2 MB is far past anything worth scanning
@@ -2176,7 +2176,7 @@ mod l10n_tests {
         let find = |name: &str| gaps.iter().find(|g| g.name == name);
         assert_eq!(find("Completion").map(|g| g.supported), Some(true));
         assert_eq!(find("Tree view").map(|g| g.supported), Some(true));
-        assert_eq!(find("Diagnostics").map(|g| g.supported), Some(false));
+        assert_eq!(find("Diagnostics").map(|g| g.supported), Some(true));
         assert_eq!(find("Document symbols").map(|g| g.supported), Some(false));
         assert!(find("Go to definition").is_none());
         // Sorted, so the chips do not shuffle between two openings of the card.

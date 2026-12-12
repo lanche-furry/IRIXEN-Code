@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import type {
   AgentEvent, AppConfig, AppInfo, AppUpdate, BridgeConfig, BridgeLogRow, BridgeStatus, Effort,
   ExtDetail,
+  ExtDiagnostic,
   ExtInspect, ExtSearchRow, ExtUiRequest, ExtUpdate, ExtensionInfo, FsEntry, GitFileStatus, HostLog,
   HostStatus, McpServerConfig, McpServerView, McpToolInfo, Message, ModelInfo,
   NodeInfo, ProviderConfig, RuntimeCommand, SearchHit, Skill, SnippetRow, StatusItem,
@@ -226,6 +227,8 @@ export const api = {
       character: args.character ?? null,
       options: args.options ?? null,
     }),
+  /** Latest diagnostics an extension published for `path` (a snapshot, not a diff). */
+  extDiagnostics: (path: string) => invoke<ExtDiagnostic[]>('ext_diagnostics', { path }),
   webviewPost: (id: string, message: unknown) =>
     invoke<void>('webview_post', { id, message }),
   webviewClose: (id: string) => invoke<void>('webview_close', { id }),

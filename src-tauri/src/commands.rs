@@ -1769,6 +1769,20 @@ pub fn ext_providers(host: State<'_, Arc<crate::exthost::ExtHost>>) -> Vec<crate
     host.providers()
 }
 
+/// Diagnostics the extension hosts have pushed for `path` (full snapshot).
+///
+/// Read from the cache the notify handler fills: extensions publish on their
+/// own schedule, so this never waits on a Node process. That matters because the
+/// editor asks on every file switch, and a `spawn_blocking` round-trip there
+/// would put host latency between a tab click and the squiggles.
+#[tauri::command]
+pub fn ext_diagnostics(
+    path: String,
+    host: State<'_, Arc<crate::exthost::ExtHost>>,
+) -> Vec<serde_json::Value> {
+    host.diagnostics(&path)
+}
+
 #[tauri::command]
 pub fn webview_post(
     host: State<'_, Arc<crate::exthost::ExtHost>>,

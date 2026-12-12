@@ -1,6 +1,6 @@
 // CodeMirror 6 editor host: tabs, dirty tracking, save, language detection.
 
-import { EditorState } from '@codemirror/state';
+import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, hoverTooltip } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, indentOnInput, syntaxHighlighting, HighlightStyle, StreamLanguage } from '@codemirror/language';
@@ -30,8 +30,9 @@ import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
 import { csharp, kotlin, dart } from '@codemirror/legacy-modes/mode/clike';
 import { swift } from '@codemirror/legacy-modes/mode/swift';
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { linter, forceLinting, lintGutter, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
 import { app, activeFile, emit, on } from '../core/state';
-import { api } from '../core/api';
+import { api, onExtHostEvent } from '../core/api';
 import { extMenuRows, isExtMenuValue } from '../core/extmenus';
 import { h, basename, clear } from '../core/dom';
 import { icon, mark } from './icons';
@@ -40,7 +41,7 @@ import { toast, confirmDialog, popupMenu, promptDialog } from './toast';
 import { LANGUAGES, detectLanguage, languageLabel } from '../core/languages';
 import { renderMarkdown } from './markdown';
 import type { OpenFile } from '../core/state';
-import type { SnippetRow } from '../types';
+import type { ExtDiagnostic, SnippetRow } from '../types';
 
 /* ------------------------------------------------- extension snippets */
 
@@ -318,6 +319,122 @@ export async function formatDocument(opts: { quiet?: boolean } = {}): Promise<vo
   }
   say(t('editor.noFormatter'), 'info');
 }
+
+/* ------------------------------------------------ extension diagnostics */
+//
+// Diagnostics are pushed, not requested: an extension decides when to publish a
+// set for a file and the host caches the last snapshot. The linter below never
+// talks to Node — it reads that cache, so a slow extension can only cost
+// squiggles, never a keystroke.
+
+/** Newest snapshot per absolute path, in the same 0-based form VS Code uses. */
+const extDiagnostics = new Map<string, ExtDiagnostic[]>();
+
+/** Sequence per path: a slow snapshot must not overwrite a newer one. */
+const diagSeq = new Map<string, number>();
+
+/** A transaction that carries no edit — only "the lint snapshot changed". */
+const lintRefresh = StateEffect.define<null>();
+
+/**
+ * Native path vs the host's `Uri.fsPath`: the latter uses forward slashes even
+ * on Windows, and that is the form the event payload carries.
+ */
+function samePath(a: string, b: string): boolean {
+  return a.replace(/\\/g, '/') === b.replace(/\\/g, '/');
+}
+
+async function refreshDiagnostics(path: string): Promise<void> {
+  const seq = (diagSeq.get(path) ?? 0) + 1;
+  diagSeq.set(path, seq);
+  let rows: ExtDiagnostic[];
+  try {
+    rows = await api.extDiagnostics(path);
+  } catch {
+    return;
+  }
+  if (diagSeq.get(path) !== seq) return;
+  extDiagnostics.set(path, rows);
+  const cur = activeFile();
+  if (!view || !cur || !samePath(cur.path, path)) return;
+  // `forceLinting` alone only works while a pass is already queued; this
+  // transaction tells the lint plugin that the snapshot moved even though the
+  // document did not, so the markers appear without waiting for the next key.
+  view.dispatch({ effects: lintRefresh.of(null) });
+  forceLinting(view);
+}
+
+function diagnosticSeverity(n: number): CmDiagnostic['severity'] {
+  switch (n) {
+    case 1:
+      return 'warning';
+    case 2:
+      return 'info';
+    case 3:
+      return 'hint';
+    default:
+      return 'error';
+  }
+}
+
+/**
+ * VS Code ranges are 0-based and were computed against the text the extension
+ * last saw, which may already be older than the buffer. Both ends are clamped
+ * instead of trusted: a stale range should stop pointing at the right word, not
+ * throw on every keystroke.
+ */
+function diagnosticRange(state: EditorState, d: ExtDiagnostic): { from: number; to: number } {
+  const lastLine = state.doc.lines;
+  const startLine = state.doc.line(Math.min(Math.max(1, d.line + 1), lastLine));
+  const endLine = state.doc.line(Math.min(Math.max(1, d.endLine + 1), lastLine));
+  const from = Math.min(startLine.from + Math.max(0, d.character), startLine.to);
+  const rawTo = endLine.from + Math.max(0, d.endCharacter);
+  const to = Math.max(from, Math.min(rawTo, endLine.to));
+  return { from, to };
+}
+
+const extLinter = linter(
+  (v) => {
+    try {
+      const file = activeFile();
+      if (!file) return [];
+      const rows = extDiagnostics.get(file.path);
+      if (!rows || rows.length === 0) return [];
+      const out: CmDiagnostic[] = [];
+      for (const d of rows) {
+        // The host should only forward well-formed entries; a hostile or buggy
+        // extension must not be able to poison the whole array.
+        if (!d || typeof d.message !== 'string' || !d.message) continue;
+        out.push({
+          ...diagnosticRange(v.state, d),
+          severity: diagnosticSeverity(d.severity),
+          message: d.message,
+          source: d.source,
+        });
+      }
+      return out;
+    } catch {
+      // A broken snapshot costs markers, not typing.
+      return [];
+    }
+  },
+  {
+    needsRefresh: (u) =>
+      u.transactions.some((tr) => tr.effects.some((e) => e.is(lintRefresh))),
+  },
+);
+
+// A file can be diagnosed before it is opened (project-wide scans), so opening
+// or switching pulls a snapshot; this listener covers pushes for the file that
+// is already on screen. `reset` means the host dropped everything because an
+// extension host exited.
+void onExtHostEvent<{ path?: string; reset?: boolean }>('diagnostics', (ev) => {
+  const cur = activeFile();
+  if (!cur) return;
+  if (!ev || ev.reset || (ev.path && samePath(ev.path, cur.path))) {
+    void refreshDiagnostics(cur.path);
+  }
+});
 
 const theme = EditorView.theme({
   '&': { backgroundColor: 'var(--bg-0)', color: 'var(--text-0)', height: '100%' },
@@ -608,6 +725,10 @@ function renderEditor(scrollToLine?: number) {
       // type the prefix (Ctrl+Space forces the list).
       autocompletion({ override: [snippetSource, extCompletionSource], activateOnTyping: true }),
       extHover,
+      // Squiggles + hover messages for whatever the extensions published; the
+      // gutter is what makes an off-screen problem visible before scrolling.
+      extLinter,
+      lintGutter(),
       keymap.of([
         {
           key: 'Mod-s',
@@ -684,6 +805,9 @@ function renderEditor(scrollToLine?: number) {
 
   view = new EditorView({ state, parent: host });
   updateCursorPos(state);
+  // A language server may have diagnosed this file long before it was opened;
+  // without the snapshot the tab would stay clean until the next publish.
+  void refreshDiagnostics(file.path);
   publishDoc('open', file);
   if (scrollToLine) {
     const line = view.state.doc.line(Math.min(scrollToLine, view.state.doc.lines));

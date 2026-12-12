@@ -680,7 +680,134 @@ function makeStateAreas(raw) {
   return { globalState: area('global'), workspaceState: area('workspace') };
 }
 
+/* ---------------------------------------------------------- diagnostics */
+//
+// Diagnostics are *pushed* by the extension, unlike completion/hover which are
+// pulled. The collection is the only place an extension hands over the complete
+// set for a file, and several collections can cover the same file (ESLint plus a
+// language server, say). Merging them here means the core has one array per
+// path to cache instead of an item with an owner, and the renderer never has to
+// know which extension is speaking.
+
 const diagnosticCollections = new Set();
+
+/** A path key shared by every collection: `Uri.fsPath` for files, `''` otherwise. */
+function diagnosticPath(uri) {
+  let u;
+  try {
+    if (uri instanceof Uri) u = uri;
+    else if (typeof uri === 'string') u = Uri.parse(uri);
+    else if (uri && typeof uri === 'object' && (typeof uri.scheme === 'string' || typeof uri.path === 'string')) {
+      u = Uri.revive(uri);
+    }
+  } catch {
+    return '';
+  }
+  // `git:`, `untitled:` and friends have no file to draw a squiggle on; keeping
+  // their pseudo-paths out of the map is what makes the key unambiguous.
+  if (!u || u.scheme !== 'file') return '';
+  return u.fsPath;
+}
+
+/** Flatten a `vscode.Diagnostic` (class instance or plain object) for the wire. */
+function diagnosticWire(d) {
+  const p = plain(d);
+  if (!p || typeof p !== 'object') return null;
+  const start = (p.range && p.range.start) || {};
+  const end = (p.range && p.range.end) || {};
+  // `Diagnostic.code` is `string | number | { value, target }`; only the label
+  // is rendering material, the URL in `target` cannot be opened from a hover.
+  const code = p.code && typeof p.code === 'object' ? p.code.value : p.code;
+  return {
+    severity: Number(p.severity) || 0,
+    message: p.message == null ? '' : String(p.message),
+    source: p.source == null ? undefined : String(p.source),
+    code: code == null ? undefined : String(code),
+    // VS Code positions are 0-based and the renderer converts them; keeping
+    // them untouched avoids an off-by-one that only shows up on line 1.
+    line: Math.max(0, Number(start.line) || 0),
+    character: Math.max(0, Number(start.character) || 0),
+    endLine: Math.max(0, Number(end.line) || 0),
+    endCharacter: Math.max(0, Number(end.character) || 0),
+  };
+}
+
+/** Send the merged result for one path; `[]` means "this file is clean now". */
+function publishDiagnostics(path) {
+  if (!path) return;
+  const items = [];
+  for (const col of diagnosticCollections) {
+    const list = col._byPath.get(path);
+    if (list) items.push(...list);
+  }
+  notify('diagnostics', { path, diagnostics: items });
+}
+
+class DiagnosticCollection {
+  constructor(name) {
+    this.name = name;
+    this._byPath = new Map(); // fsPath -> normalized array
+    diagnosticCollections.add(this);
+  }
+
+  _assign(uri, diagnostics) {
+    const path = diagnosticPath(uri);
+    if (!path) return;
+    const list = (Array.isArray(diagnostics) ? diagnostics : [])
+      .map(diagnosticWire)
+      .filter(Boolean);
+    if (list.length === 0) {
+      // Clearing an already-clean file must not cost the renderer a refetch.
+      if (!this._byPath.delete(path)) return;
+    } else {
+      this._byPath.set(path, list);
+    }
+    publishDiagnostics(path);
+  }
+
+  // VS Code has two overloads under one name: `set(uri, diagnostics)` and
+  // `set(entries)`. Only the batch form passes an array as the first argument.
+  set(uri, diagnostics) {
+    if (Array.isArray(uri)) {
+      for (const entry of uri) {
+        if (Array.isArray(entry)) this._assign(entry[0], entry[1]);
+      }
+      return;
+    }
+    this._assign(uri, diagnostics);
+  }
+
+  delete(uri) {
+    const path = diagnosticPath(uri);
+    if (path && this._byPath.delete(path)) publishDiagnostics(path);
+  }
+
+  clear() {
+    const paths = [...this._byPath.keys()];
+    this._byPath.clear();
+    for (const path of paths) publishDiagnostics(path);
+  }
+
+  forEach(callback, thisArg) {
+    for (const [path, diagnostics] of [...this._byPath.entries()]) {
+      callback.call(thisArg, Uri.file(path), diagnostics, this);
+    }
+  }
+
+  get(uri) {
+    const path = diagnosticPath(uri);
+    return path ? this._byPath.get(path) : undefined;
+  }
+
+  dispose() {
+    if (!diagnosticCollections.delete(this)) return;
+    const paths = [...this._byPath.keys()];
+    this._byPath.clear();
+    // The file is still open: the renderer has to hear that these squiggles are
+    // gone instead of showing them until the next edit.
+    for (const path of paths) publishDiagnostics(path);
+  }
+}
 
 /* ------------------------------------------------------- language providers */
 //
@@ -2434,21 +2561,7 @@ function buildVscode(state) {
     },
 
     languages: {
-      createDiagnosticCollection: (name) => {
-        const col = {
-          name,
-          set() {},
-          delete() {},
-          clear() {},
-          dispose() {},
-          forEach() {},
-          get() {
-            return undefined;
-          },
-        };
-        diagnosticCollections.add(col);
-        return col;
-      },
+      createDiagnosticCollection: (name) => new DiagnosticCollection(name),
       registerCompletionItemProvider: (selector, provider, ...triggers) =>
         registerProvider('completion', selector, provider, triggers),
       registerHoverProvider: (selector, provider) => registerProvider('hover', selector, provider),

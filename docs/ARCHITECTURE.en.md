@@ -532,10 +532,10 @@ Without that step `node.exe` lingers in Task Manager — fatal during developmen
 | Documents/editing | `TextDocument` (`getText`/`lineAt`/`offsetAt`/`positionAt`/`lineCount`), `TextEditor.edit`, `workspace.applyEdit` |
 | Types | `Uri`, `Position`, `Range`, `Selection`, `Location`, `Disposable`, `EventEmitter`, `ThemeIcon`, `MarkdownString`, `StatusBarAlignment`, `ViewColumn` |
 | `context` | `globalState`/`workspaceState` (persisted to `<extension dir>/.state/ext-state.json`), `extensionPath`, `asAbsolutePath`, `logPath`, `storageUri` |
-| `languages` | `registerCompletionItemProvider`, `registerHoverProvider`, `registerDocumentFormattingEditProvider`, `registerDocumentRangeFormattingEditProvider` — all four reach CodeMirror; every request has a 4.5 s timeout and stale replies are dropped, so a wedged host cannot freeze the editor |
+| `languages` | `registerCompletionItemProvider`, `registerHoverProvider`, `registerDocumentFormattingEditProvider`, `registerDocumentRangeFormattingEditProvider`, `createDiagnosticCollection` — completion, hover and formatting reach CodeMirror, and diagnostics render as lint squiggles (cleared when the host exits); every request has a 4.5 s timeout and stale replies are dropped, so a wedged host cannot freeze the editor |
 | TreeView | `registerTreeDataProvider`, `createTreeView` (children are pulled from the extension on demand) |
 | Webview | `createWebviewPanel`, `registerWebviewViewProvider`, `postMessage` / `onDidReceiveMessage` (panel pages load over the custom `irixen-wv` scheme) |
-| Not implemented | diagnostic collections (`createDiagnosticCollection` accepts the data and drops it), go to definition, find references, code actions, document/workspace symbols, CodeLens, rename, semantic tokens, `Task`/`Terminal` APIs |
+| Not implemented | go to definition, find references, code actions, document/workspace symbols, CodeLens, rename, semantic tokens, `Task`/`Terminal` APIs |
 
 **Do not make the user guess.** The detail page of an installed extension has an "APIs used" section: `extensions::scan_api_usage` looks for the call sites that really appear in the extension's entry file, and every unimplemented capability is shown in red with an explanation. When something installed does nothing, look there first — it tells "this extension is broken" apart from "this host never implemented that API".
 

@@ -798,6 +798,21 @@ export interface ExtUiRequest {
   canPickMany?: boolean;
 }
 
+/** One `vscode.Diagnostic` flattened by the host shim. All positions are 0-based. */
+export interface ExtDiagnostic {
+  /** `vscode.DiagnosticSeverity`: 0 error, 1 warning, 2 information, 3 hint. */
+  severity: number;
+  message: string;
+  /** Extension-supplied source, usually the linter name shown in the tooltip. */
+  source?: string;
+  /** `Diagnostic.code` when it is a plain label; object codes lose their target. */
+  code?: string;
+  line: number;
+  character: number;
+  endLine: number;
+  endCharacter: number;
+}
+
 export interface SnippetRow {
   ext: string;
   language: string;

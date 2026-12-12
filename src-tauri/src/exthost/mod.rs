@@ -7,10 +7,11 @@
 //! bar items, `globalState` — is answered here, which is why the extension sees
 //! *this* IDE's state instead of a fake one.
 //!
-//! What is intentionally absent: the language-feature providers (completion,
-//! hover, diagnostics) are registered by the shim so extensions do not crash,
-//! but nothing drives them yet. `plan` is honest about that instead of silently
-//! returning empty results from a half-built pipeline.
+//! Pull-based language features (completion, hover, formatting) run as reverse
+//! calls into the extension. Diagnostics travel the other way: an extension
+//! pushes into a collection, and the last snapshot per file is mirrored to the
+//! renderer — that is what turns them into squiggles without a request/reply
+//! round-trip.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -284,6 +285,10 @@ struct Inner {
     /// Language providers, keyed by (ext, provider id). Registry order matters:
     /// the first registered provider wins, like VS Code's provider priority.
     providers: Mutex<Vec<ProviderRow>>,
+    /// Latest diagnostics per absolute file path, as published by the shim.
+    /// Values are arrays of already-flattened `vscode.Diagnostic`s; a missing
+    /// path means "clean".
+    diagnostics: Mutex<HashMap<String, Value>>,
     /// Webview panels created by extensions, so the UI can list/close them.
     webviews: Mutex<HashMap<String, Value>>,
     /// Tree data providers, keyed by the contributed view id. The pid is the
@@ -317,6 +322,7 @@ impl ExtHost {
                 rev_waiters: Mutex::new(HashMap::new()),
                 docs: Mutex::new(HashMap::new()),
                 providers: Mutex::new(Vec::new()),
+                diagnostics: Mutex::new(HashMap::new()),
                 webviews: Mutex::new(HashMap::new()),
                 trees: Mutex::new(HashMap::new()),
             }),
@@ -515,6 +521,7 @@ impl ExtHost {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .retain(|p| p.ext != id);
+                drop_diagnostics(&inner);
                 let _ = inner.app.emit("exthost://status", json!({ "hosts": statuses(&inner) }));
             });
         }
@@ -600,6 +607,10 @@ impl ExtHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|p| p.ext != id);
+        // Diagnostics die with the process that published them. The reader
+        // thread clears them again on EOF, which is what catches a final
+        // publish that raced the `deactivate` round-trip above.
+        drop_diagnostics(&self.inner);
         // Tree providers live in that same process. Drop their rows so the
         // sidebar shows "waiting" instead of asking a dead pipe for children.
         {
@@ -745,6 +756,23 @@ impl ExtHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Latest diagnostics published for `path` — a full snapshot, not a diff.
+    ///
+    /// The renderer calls this on file open/switch because an extension can
+    /// diagnose a file before it is ever opened (a project-wide language server
+    /// scan, `workspace.findFiles` + lint, …); waiting for the next push would
+    /// leave those files blank for as long as nobody edits them.
+    pub fn diagnostics(&self, path: &str) -> Vec<Value> {
+        self.inner
+            .diagnostics
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&diag_key(path))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Ask every host that registered a provider of `kind` for `language`.
@@ -1305,6 +1333,34 @@ fn drop_waiters(inner: &Arc<Inner>, ext: &str) {
         .retain(|_, w| w.ext != ext);
 }
 
+/// One key for "the same file" as seen by the shim and by the renderer.
+///
+/// The shim publishes `Uri.fsPath`, which on Windows is `C:/dir/file` — the
+/// `Uri` class keeps forward slashes internally. Paths this process hands the
+/// renderer come back native (`C:\dir\file`). Folding separators here keeps that
+/// difference out of the UI instead of asking every reader to normalise.
+fn diag_key(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+/// Forget every cached diagnostic because one host died.
+///
+/// The table is keyed by file path, so the entries of a single host can no
+/// longer be picked out once it is gone. Dropping the lot is the only
+/// attribution-safe move: a surviving extension republishes on its next edit,
+/// whereas keeping the dead host's squiggles would leave files wrong forever.
+fn drop_diagnostics(inner: &Arc<Inner>) {
+    let had_any = {
+        let mut map = inner.diagnostics.lock().unwrap_or_else(|e| e.into_inner());
+        let had_any = !map.is_empty();
+        map.clear();
+        had_any
+    };
+    if had_any {
+        let _ = inner.app.emit("exthost://diagnostics", json!({ "reset": true }));
+    }
+}
+
 /// Rebuild a webview row from a host notification. Every `create`/`update`/
 /// `reveal` frame now carries the full document, so a row the core has lost
 /// (renderer reload, closed panel, host restart) can be re-created instead of
@@ -1725,6 +1781,32 @@ fn handle_frame(inner: &Arc<Inner>, ext: &str, tx: &Sender<String>, status: &Arc
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .retain(|p| !(p.ext == ext && p.id == pid));
+                    respond(tx, id, Value::Null, None);
+                }
+                // Diagnostics are pushed, not requested: every `set` / `delete`
+                // / `clear` on a collection already carries the complete array
+                // for one file, so this only has to remember the newest one and
+                // wake whichever editor is showing that file. An empty array is
+                // how the shim says "this file is clean now".
+                "diagnostics" => {
+                    let path = params.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                    let items = params.get("diagnostics").cloned().unwrap_or_else(|| json!([]));
+                    if !path.is_empty() {
+                        let key = diag_key(path);
+                        let event_path = key.clone();
+                        {
+                            let mut map = inner.diagnostics.lock().unwrap_or_else(|e| e.into_inner());
+                            match items {
+                                Value::Array(rows) if rows.is_empty() => {
+                                    map.remove(&key);
+                                }
+                                other => {
+                                    map.insert(key, other);
+                                }
+                            }
+                        }
+                        let _ = inner.app.emit("exthost://diagnostics", json!({ "path": event_path }));
+                    }
                     respond(tx, id, Value::Null, None);
                 }
                 // A contributed sidebar view becomes live only when its

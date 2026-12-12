@@ -320,6 +320,7 @@ pub fn run() {
             commands::exthost_doc,
             commands::ext_language,
             commands::ext_providers,
+            commands::ext_diagnostics,
             commands::webview_post,
             commands::webview_close,
             commands::webview_publish,
