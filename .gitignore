@@ -19,3 +19,7 @@ vite.config.ts.timestamp-*
 # and installers are built from this tree, so a committed copy would ship.
 .ghtoken
 *.ghtoken
+# A token dropped into the repo root by hand is still not a source file. Keep
+# it out of the index so `git add -A` cannot sweep a live credential into a
+# public repo.
+/token
